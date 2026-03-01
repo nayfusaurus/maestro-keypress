@@ -1,5 +1,11 @@
 """Maestro - Heartopia music player."""
 
-from maestro.main import main
+
+def main():
+    """Entry point - lazy import to avoid circular/missing imports."""
+    from maestro.main import main as _main
+
+    return _main()
+
 
 __all__ = ["main"]
