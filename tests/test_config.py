@@ -196,6 +196,7 @@ class TestDefaultConfig:
     def test_default_config_snapshot(self):
         """All expected defaults present with correct values."""
         assert DEFAULT_CONFIG == {
+            "window_resolution": "Automatic",
             "last_songs_folder": "",
             "game_mode": "Heartopia",
             "speed": 1.0,

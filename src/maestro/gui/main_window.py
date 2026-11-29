@@ -126,22 +126,22 @@ class MainWindow(QMainWindow):
         if isinstance(app, QApplication) and not app.windowIcon().isNull():
             self.setWindowIcon(app.windowIcon())
 
-        # Size to 80% of screen or fullscreen
+        self._resize_to_preference(config.get("window_resolution", "Automatic"))
         if config.get("start_fullscreen", False):
             self.showMaximized()
+
+    def _resize_to_preference(self, choice: str) -> None:
+        self._config["window_resolution"] = choice
+        screen = self.screen().availableGeometry()
+        if choice == "Automatic":
+            width, height = int(screen.width() * 0.8), int(screen.height() * 0.8)
         else:
-            primary = QApplication.primaryScreen()
-            if primary is None:
-                self.resize(900, 600)
-                return
-            screen = primary.availableGeometry()
-            width = int(screen.width() * 0.8)
-            height = int(screen.height() * 0.8)
-            self.resize(width, height)
-            self.move(
-                screen.x() + (screen.width() - width) // 2,
-                screen.y() + (screen.height() - height) // 2,
-            )
+            width, height = map(int, choice.split("x"))
+        self.setMinimumSize(min(900, screen.width()), min(600, screen.height()))
+        if self.isMaximized() or self.isFullScreen():
+            self.showNormal()
+        self.resize(min(width, screen.width()), min(height, screen.height()))
+        self.move(screen.center() - self.rect().center())
 
     # ── UI Construction ───────────────────────────────────────────────
 
@@ -208,6 +208,7 @@ class MainWindow(QMainWindow):
         s.theme_changed.connect(self._on_theme_change)
         s.folder_browse_requested.connect(self._on_browse_click)
         s.hotkey_changed.connect(self._on_hotkey_change)
+        s.resolution_changed.connect(self._resize_to_preference)
         s.fullscreen_changed.connect(self._on_fullscreen_change)
         s.auto_minimize_changed.connect(self._on_auto_minimize_change)
         s.check_updates_changed.connect(self._on_check_updates_change)
@@ -370,13 +371,13 @@ class MainWindow(QMainWindow):
         primary_screen = QApplication.primaryScreen()
         return window_screen == primary_screen
 
-    def _on_play_click(self) -> None:
+    def _on_play_click(self, source: str = "play_button") -> None:
         """Handle play button click."""
         self._last_error = ""
         self._update_error_label()
         song = self._dashboard._song_list.get_selected_song()
         if song:
-            self.signals.play_requested.emit(song)
+            self.signals.play_requested.emit(song, source)
             if self._should_auto_minimize():
                 self.showMinimized()
                 self._auto_minimized = True
@@ -387,7 +388,7 @@ class MainWindow(QMainWindow):
 
     def _on_double_click(self, song) -> None:
         """Handle double-click on song."""
-        self._on_play_click()
+        self._on_play_click("double_click")
 
     def _on_song_select(self, song) -> None:
         """Handle song selection — refresh favorite button, request compat,

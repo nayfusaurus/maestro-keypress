@@ -181,3 +181,13 @@ def test_panel_locked_during_playback(window, song_a, song_b):
     # Panel still shows song A, unchanged.
     assert panel._song_label.text().replace("\u200b", "") == song_a.stem
     assert panel._bpm_value.text() == "100"
+
+
+def test_window_resolution_applies_and_fits_screen(window):
+    from PySide6.QtWidgets import QComboBox
+    combo = window._settings.findChild(QComboBox)
+    combo.setCurrentText("1280x720")
+    area = window.screen().availableGeometry()
+    assert window._config["window_resolution"] == "1280x720"
+    assert window.width() == min(1280, area.width())
+    assert window.height() == min(720, area.height())

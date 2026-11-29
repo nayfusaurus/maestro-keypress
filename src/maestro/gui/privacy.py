@@ -19,12 +19,14 @@ from PySide6.QtWidgets import (
 from maestro.gui.constants import DISCLAIMER_TEXT
 from maestro.gui.theme import COLORS
 
-CONSENT_VERSION = 1
+CONSENT_VERSION = 2
 DISCLOSURE = (
     "Maestro sends a daily summary when you use the app, including days without playback. "
     "It includes a random installation ID, activity date, app and Windows versions, keyboard "
     "language, approximate window size, and playback counts by game and layout. "
-    "You can turn sharing off in Settings."
+    "It also includes how playback was started, whether note preview was enabled, theme, fullscreen and auto-minimize preferences, "
+    "configured hotkeys, clicks on support and feedback buttons, and session counts with error "
+    "categories and totals. Log text and typed keys stay on your device. You can turn sharing off in Settings."
 )
 
 
@@ -67,7 +69,9 @@ def show_example(parent: QWidget) -> None:
         "Example usage report",
         "Installation: random ID • UTC day: 2026-11-27 • Maestro: 2.1.0\n"
         "Windows 11 build 26100 • Keyboard: en-US • Window: 1000–1199 × 600–799\n"
-        "Heartopia, 22-key: 2 attempts, 2 successful starts, 1 completion, 1 manual stop.",
+        "Heartopia, 22-key: 2 attempts, 2 successful starts, 1 completion, 1 manual stop.\n"
+        "Play button: 1, double-click: 1. Note preview on, dark theme, fullscreen off, auto-minimize on.\n"
+        "Shortcuts: F2 / F3 / Escape. Ko-fi clicks: 1. Sessions: 1. MIDI read errors: 2.",
     )
 
 
@@ -144,6 +148,8 @@ def review_choices(config: dict) -> bool:
     ):
         return True
     dialog = WelcomeDialog()
+    if "share_usage" in config:
+        dialog.sharing.setChecked(config["share_usage"] is True)
     if not dialog.exec():
         return False
     config.update(

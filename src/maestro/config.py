@@ -13,7 +13,10 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+WINDOW_SIZES = ("Automatic", "900x600", "1280x720", "1600x900", "1920x1080")
+
 DEFAULT_CONFIG = {
+    "window_resolution": "Automatic",
     "last_songs_folder": "",
     "game_mode": "Heartopia",
     "speed": 1.0,
@@ -103,6 +106,9 @@ def validate_config(config: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     if not isinstance(countdown, int) or countdown < 0 or countdown > 10:
         warnings.append(f"Invalid countdown_delay '{countdown}', reset to default")
         config["countdown_delay"] = DEFAULT_CONFIG["countdown_delay"]
+
+    if config.get("window_resolution") not in WINDOW_SIZES:
+        config["window_resolution"] = "Automatic"
 
     # Validate theme
     if config.get("theme") not in ["dark", "light"]:

@@ -82,3 +82,30 @@ def test_upgrade_cancel_accept_without_sharing_and_restart(monkeypatch):
     assert config["share_usage"] is False
     assert review_choices(config.copy())
     assert factory.call_count == 2
+
+
+def test_diagnostics_send_categories_and_preview_without_message_text(tmp_path, monkeypatch):
+    import logging
+    from maestro.metrics import ErrorCounts, preferences
+
+    prefs = preferences({"show_preview": True, "play_key": "private text"})
+    assert prefs["note_preview"] and prefs["play_key"] == "unknown"
+    errors = ErrorCounts()
+    errors.handle(logging.LogRecord("maestro", logging.ERROR, "parser.py", 4,
+                                    "private text", (), None, "read_midi"))
+    assert errors.drain(False) == {"error_midi_read": 1}
+    assert errors.drain(True) == {"sessions_one": 1, "closed_session_errors": 1}
+    store = UsageMetrics(tmp_path, "https://example.test/report")
+    store.configure(True)
+    store.context = dict(windows="unknown", language="unknown", width=5, height=3, preferences=prefs)
+    store.record("HEARTOPIA", "KEYS_22", ("attempt", "double_click", "preview_on"))
+    store.record(activity={"kofi": 1})
+    post = Mock()
+    post.return_value.status_code = 204
+    monkeypatch.setattr("maestro.metrics.requests.post", post)
+    store._send(store.generation)
+    body = post.call_args.kwargs["json"]
+    assert body["schema"] == 2
+    assert body["device"]["activity"] == {"kofi": 1}
+    assert body["groups"]["HEARTOPIA/KEYS_22"]["preview_on"] == 1
+    assert "private text" not in str(body)

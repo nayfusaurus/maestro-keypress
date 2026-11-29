@@ -66,6 +66,12 @@ class LogPage(QWidget):
         # --- Log viewer ---
         self._log_viewer = QTextEdit()
         self._log_viewer.setReadOnly(True)
+        copy = QPushButton("Copy selection")
+        copy.setEnabled(False)
+        copy.setToolTip("Select lines to copy, then review them before sharing.")
+        self._log_viewer.copyAvailable.connect(copy.setEnabled)
+        copy.clicked.connect(self._log_viewer.copy)
+        header.addWidget(copy)
         self._log_viewer.setProperty("class", "surface-card")
 
         mono_font = QFont()

@@ -37,6 +37,22 @@ test("validates, deduplicates daily country counts, ignores stale revisions and 
   assert.equal(db.prepare("SELECT revision FROM daily").get().revision, 2);
   assert.equal(db.prepare("SELECT sum(installs) AS n FROM countries").get().n, 1);
   assert.equal(db.prepare("SELECT country FROM countries").get().country, "SG");
+  const prefs = {note_preview: true, theme: "dark", fullscreen: false, auto_minimize: true,
+    play_key: "f2", stop_key: "f3", emergency_stop_key: "escape"};
+  const current = {...report, schema: 2, revision: 3,
+    device: {...report.device, preferences: prefs, activity: {kofi: 1, sessions: 1, sessions_one: 1,
+      closed_session_errors: 1, error_midi_read: 1}},
+    groups: {"HEARTOPIA/KEYS_22": {attempt: 2, started: 2, double_click: 1, play_button: 1, preview_on: 2}}};
+  assert.equal(await send(current), 204);
+  assert.equal(await send(current), 204);
+  assert.equal(await send({...current, device: {...current.device, preferences: {...prefs, play_key: "private text"}}}), 400);
+  assert.equal(await send({...current, device: {...current.device, activity: {error_message: "private text"}}}), 400);
+  assert.equal(await send({...current, device: {...current.device, preferences: {...prefs, note_preview: "true"}}}), 400);
+  const queries = readFileSync(new URL("./queries.sql", import.meta.url), "utf8").replace(/^--.*$/gm, "").split(";").filter(q => q.trim());
+  const results = queries.map(q => db.prepare(q).all());
+  assert.equal(results.flat().find(r => r.note_preview === "preview_on").attempts, 2);
+  assert.equal(results.flat().find(r => r.metric === "kofi").total, 1);
+  assert.equal(results.flat().find(r => r.errors_per_closed_session !== undefined).errors_per_closed_session, 1);
   db.exec("UPDATE daily SET day=date('now','-90 days'); UPDATE countries SET day=date('now','-90 days')");
   await worker.scheduled({}, env);
   assert.equal(db.prepare("SELECT count(*) AS n FROM daily").get().n, 0);
