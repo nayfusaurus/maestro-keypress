@@ -22,7 +22,7 @@ from maestro.gui.theme import COLORS
 CONSENT_VERSION = 2
 DISCLOSURE = (
     "Maestro sends a daily summary when you use the app, including days without playback. "
-    "It includes a random installation ID, activity date, app and Windows versions, keyboard "
+    "It includes an installation ID (your public signing key), activity date, app and Windows versions, keyboard "
     "language, approximate window size, and playback counts by game and layout. "
     "It also includes how playback was started, whether note preview was enabled, theme, fullscreen and auto-minimize preferences, "
     "configured hotkeys, clicks on support and feedback buttons, and session counts with error "

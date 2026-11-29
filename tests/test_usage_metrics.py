@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
+import json
 import sqlite3
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from unittest.mock import Mock
 
 import requests
@@ -34,14 +36,20 @@ def test_offline_retry_and_opt_out(tmp_path, monkeypatch):
     store.context = {"windows": "11/26100", "language": "en-US", "width": 5, "height": 3}
     store.record()
     store._send(store.generation)
-    baseline = post.call_args.kwargs["json"]
+    baseline = json.loads(post.call_args.kwargs["data"])
     assert baseline["groups"] == {}
     store.record("HEARTOPIA", "KEYS_22", ("attempt", "started"))
     post.side_effect = None
     post.return_value.status_code = 204
     store._send(store.generation)
-    report = post.call_args.kwargs["json"]
+    report = json.loads(post.call_args.kwargs["data"])
     assert report["installation"] == baseline["installation"]
+    public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(report["installation"]))
+    public.verify(bytes.fromhex(post.call_args.kwargs["headers"]["X-Maestro-Signature"]),
+                  b"Maestro/report/v1\0" + post.call_args.kwargs["data"])
+    restarted = UsageMetrics(tmp_path, store.url)
+    restarted.configure(True)
+    assert restarted.signer.public_key().public_bytes_raw().hex() == report["installation"]
     assert report["revision"] > baseline["revision"]
     assert report["groups"] == {"HEARTOPIA/KEYS_22": {"attempt": 1, "started": 1}}
     assert set(report) == {
@@ -64,7 +72,7 @@ def test_offline_retry_and_opt_out(tmp_path, monkeypatch):
     assert not store.path.exists()
     store.configure(True)
     with sqlite3.connect(store.path) as db:
-        assert db.execute("SELECT id FROM identity").fetchone()[0] != report["installation"]
+        assert store.signer.public_key().public_bytes_raw().hex() != report["installation"]
         assert db.execute("SELECT count(*) FROM daily").fetchone()[0] == 0
 
 
@@ -104,8 +112,22 @@ def test_diagnostics_send_categories_and_preview_without_message_text(tmp_path, 
     post.return_value.status_code = 204
     monkeypatch.setattr("maestro.metrics.requests.post", post)
     store._send(store.generation)
-    body = post.call_args.kwargs["json"]
+    body = json.loads(post.call_args.kwargs["data"])
     assert body["schema"] == 2
     assert body["device"]["activity"] == {"kofi": 1}
     assert body["groups"]["HEARTOPIA/KEYS_22"]["preview_on"] == 1
     assert "private text" not in str(body)
+
+
+def test_upgrade_to_signed_identity_preserves_only_unsent_snapshots(tmp_path):
+    store = UsageMetrics(tmp_path, "")
+    with sqlite3.connect(store.path) as db:
+        db.execute("CREATE TABLE identity (slot INTEGER PRIMARY KEY, id TEXT)")
+        db.execute("INSERT INTO identity VALUES (1,'legacy')")
+        db.execute("CREATE TABLE daily (day TEXT, version TEXT, revision INTEGER, sent INTEGER, payload TEXT, PRIMARY KEY(day,version))")
+        db.executemany("INSERT INTO daily VALUES (?, '2.1.0', 2, ?, '{}')",
+                       [("2026-11-28", 1), ("2026-11-29", 0)])
+    store.configure(True)
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT day FROM daily").fetchall() == [("2026-11-29",)]
+        assert db.execute("SELECT count(*) FROM signing_key").fetchone() == (1,)
