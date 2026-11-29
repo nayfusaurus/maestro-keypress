@@ -73,8 +73,25 @@ does not verify identity, and public clients can submit fabricated reports.
 
 ### Interaction and diagnostic reports
 
-Deploy the updated Worker before distributing the schema 2 client. The existing D1
-tables support both versions. Older clients continue to submit schema 1.
+Deploy the signed-report Worker before distributing the signed Windows build. In
+Workers & Pages, open the existing Worker, choose Edit code, replace the script with
+the complete `worker.mjs`, and deploy. Keep the existing DB and LIMITER bindings,
+cron trigger and endpoint. No D1 migration, registration endpoint or server secret
+is needed. The first verified report stores its Ed25519 public key as the installation
+ID; subsequent updates must verify against that same key. Old unsigned clients stop
+reporting after deployment. Existing D1 rows remain until normal expiry.
+
+The Windows client creates the signing key when sharing is enabled, protects it with
+the current Windows user's DPAPI, and deletes its local store on opt-out. On upgrade,
+an installation begins a new identity; previously reported daily snapshots are not
+recounted under it. To check for new signed reports in the D1 console:
+
+```sql
+SELECT day, version, count(*) AS signed_snapshots
+FROM daily WHERE length(installation) = 64
+GROUP BY day, version ORDER BY day DESC;
+```
+
 Run the individual statements in `queries.sql` in the D1 Console to see game and
 layout reach, play sources, latest observed preferences and hotkeys, button
 clicks, and errors per closed session. Counts describe installations with sharing

@@ -19,7 +19,7 @@ const matches = (value, pattern) => typeof value === "string" && pattern.test(va
 export function valid(report, today = Date.now()) {
   if (!exact(report, ["schema", "installation", "day", "version", "revision", "device", "groups"])) return false;
   const {schema, installation, day, version, revision, device, groups} = report;
-  if (![1, 2].includes(schema) || !matches(installation, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  if (![1, 2].includes(schema) || !matches(installation, /^[0-9a-f]{64}$/)
       || !matches(version, /^\d{1,3}\.\d{1,3}\.\d{1,3}$/) || !integer(revision, 2147483647) || !revision
       || !matches(day, /^\d{4}-\d{2}-\d{2}$/)) return false;
   const stamp = Date.parse(day);
@@ -42,6 +42,22 @@ export function valid(report, today = Date.now()) {
       !integer(device.width, 50) || !integer(device.height, 50) || !object(groups)) return false;
   return Object.entries(groups).every(([layout, counts]) => layouts.has(layout) && object(counts)
     && Object.entries(counts).every(([name, value]) => (counters.has(name) || (schema === 2 && sources.has(name))) && integer(value, 100000)));
+}
+
+const domain = new TextEncoder().encode("Maestro/report/v1\0");
+const fromHex = value => Uint8Array.from(value.match(/../g), pair => parseInt(pair, 16));
+
+async function authentic(publicKey, signature, body) {
+  if (!matches(signature, /^[0-9a-f]{128}$/)) return false;
+  try {
+    const key = await crypto.subtle.importKey("raw", fromHex(publicKey), "Ed25519", false, ["verify"]);
+    const message = new Uint8Array(domain.length + body.length);
+    message.set(domain);
+    message.set(body, domain.length);
+    return await crypto.subtle.verify("Ed25519", key, fromHex(signature), message);
+  } catch {
+    return false;
+  }
 }
 
 export default {
@@ -70,6 +86,8 @@ export default {
     catch { return new Response(null, {status: 400}); }
     if (!valid(report)) return new Response(null, {status: 400});
     const {installation, day, version, revision, device, groups} = report;
+    if (!await authentic(installation, request.headers.get("X-Maestro-Signature"), buffer.subarray(0, size)))
+      return new Response(null, {status: 401});
     const country = /^[A-Z]{2}$/.test(request.cf?.country ?? "") ? request.cf.country : "XX";
     // The atomic batch counts a country only on the first upload for this installation/day.
     await env.DB.batch([

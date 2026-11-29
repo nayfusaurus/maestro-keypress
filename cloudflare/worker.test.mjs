@@ -18,17 +18,25 @@ test("validates, deduplicates daily country counts, ignores stale revisions and 
       batch: statements => statements.map(s => typeof s === "function" ? s() : s.run()),
     },
   };
+  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const publicKey = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("hex");
   const report = {schema: 1, day: new Date().toISOString().slice(0,10), version: "2.1.0",
-    installation: "25032444-a413-436a-b389-175f0ab148d7", revision: 2,
+    installation: publicKey, revision: 2,
     device: {windows: "11/26100", language: "en-US", width: 5, height: 3},
     groups: {"HEARTOPIA/KEYS_22": {attempt: 2, started: 1}}};
-  async function send(body, country = "SG") {
+  async function send(body, country = "SG", sign = true, signedBody = body) {
+    const bytes = Buffer.concat([Buffer.from("Maestro/report/v1\0"), Buffer.from(JSON.stringify(signedBody))]);
+    const headers = {"content-type": "application/json"};
+    if (sign) headers["X-Maestro-Signature"] = Buffer.from(await crypto.subtle.sign("Ed25519", pair.privateKey, bytes)).toString("hex");
     const request = new Request("https://local.test/report", {
-      method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body),
+      method: "POST", headers, body: JSON.stringify(body),
     });
     request.cf = {country};
     return (await worker.fetch(request, env)).status;
   }
+  assert.equal(await send(report, "SG", false), 401);
+  assert.equal(await send({...report, revision: 3}, "SG", true, report), 401);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM daily").get().n, 0);
   assert.equal(await send({...report, song: "private.mid"}), 400);
   assert.equal(await send({...report, groups: {"HEARTOPIA/KEYS_22": {file: "private.mid"}}}), 400);
   assert.equal(await send(report), 204);

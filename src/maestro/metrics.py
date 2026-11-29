@@ -8,13 +8,13 @@ import os
 import sqlite3
 import sys
 import threading
-import uuid
 from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from maestro.gui.constants import APP_VERSION, BINDABLE_KEYS
 
@@ -114,22 +114,57 @@ class UsageMetrics:
         self.upload: threading.Thread | None = None
         self.context: dict = {}
         self.generation = 0
+        self.signer: Ed25519PrivateKey | None = None
 
     def configure(self, enabled: bool) -> None:
         with self.lock:
             self.generation += 1
-            self.enabled = enabled
+            self.enabled = False
+            self.signer = None
             if not enabled:
                 self.context = {}
                 self.path.unlink(missing_ok=True)
                 return
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with closing(sqlite3.connect(self.path)) as db, db:
-                db.execute("CREATE TABLE IF NOT EXISTS identity (slot INTEGER PRIMARY KEY,id TEXT)")
-                db.execute("INSERT OR IGNORE INTO identity VALUES (1,?)", (str(uuid.uuid4()),))
+                db.execute("BEGIN IMMEDIATE")
                 db.execute("""CREATE TABLE IF NOT EXISTS daily (
                     day TEXT, version TEXT, revision INTEGER, sent INTEGER, payload TEXT,
                     PRIMARY KEY(day,version))""")
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS signing_key (slot INTEGER PRIMARY KEY, secret BLOB NOT NULL)"
+                )
+                row = db.execute("SELECT secret FROM signing_key WHERE slot=1").fetchone()
+                if row is None:
+                    secret = Ed25519PrivateKey.generate().private_bytes_raw()
+                    if sys.platform == "win32":
+                        import win32crypt
+
+                        try:
+                            secret = win32crypt.CryptProtectData(
+                                secret, "Maestro reporting", None, None, None, 1
+                            )
+                        except Exception as error:
+                            raise OSError("Cannot protect local reporting key") from error
+                    db.execute("INSERT INTO signing_key VALUES (1,?)", (secret,))
+                    # Already reported snapshots belong to the old unsigned identity.
+                    db.execute("DELETE FROM daily WHERE sent > 0")
+                    db.execute("DROP TABLE IF EXISTS identity")
+                else:
+                    secret = row[0]
+                if sys.platform == "win32":
+                    import win32crypt
+
+                    try:
+                        _, secret = win32crypt.CryptUnprotectData(secret, None, None, None, 1)
+                    except Exception as error:
+                        raise OSError("Cannot unlock local reporting key") from error
+                try:
+                    signer = Ed25519PrivateKey.from_private_bytes(secret)
+                except (ValueError, TypeError) as error:
+                    raise OSError("Invalid local reporting key") from error
+            self.signer = signer
+            self.enabled = True
 
     def record(
         self,
@@ -184,7 +219,10 @@ class UsageMetrics:
                 if not self.enabled or self.generation != generation:
                     return
                 with closing(sqlite3.connect(self.path)) as db:
-                    iid = db.execute("SELECT id FROM identity").fetchone()[0]
+                    signer = self.signer
+                    if signer is None:
+                        return
+                    iid = signer.public_key().public_bytes_raw().hex()
                     rows = db.execute("""SELECT day,version,revision,payload FROM daily
                         WHERE revision>sent ORDER BY day LIMIT 16""").fetchall()
             for day, version, revision, raw in rows:
@@ -202,12 +240,18 @@ class UsageMetrics:
                 if "preferences" in body["device"]:
                     body["schema"] = 2
                     body["device"]["activity"] = body.pop("activity", {})
+                encoded = json.dumps(body, separators=(",", ":")).encode("utf-8")
+                signature = signer.sign(b"Maestro/report/v1\0" + encoded).hex()
                 response = requests.post(
                     self.url,
-                    json=body,
+                    data=encoded,
                     timeout=(2, 3),
                     allow_redirects=False,
-                    headers={"User-Agent": f"Maestro/{APP_VERSION}"},
+                    headers={
+                        "User-Agent": f"Maestro/{APP_VERSION}",
+                        "Content-Type": "application/json",
+                        "X-Maestro-Signature": signature,
+                    },
                 )
                 if response.status_code != 204:
                     return
