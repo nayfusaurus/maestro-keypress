@@ -69,3 +69,21 @@ does not verify identity, and public clients can submit fabricated reports.
 [Cloudflare D1 setup](https://developers.cloudflare.com/d1/get-started/) ·
 [Worker rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) ·
 [Scheduled cleanup](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+
+
+### Interaction and diagnostic reports
+
+Deploy the updated Worker before distributing the schema 2 client. The existing D1
+tables support both versions. Older clients continue to submit schema 1.
+Run the individual statements in `queries.sql` in the D1 Console to see game and
+layout reach, play sources, latest observed preferences and hotkeys, button
+clicks, and errors per closed session. Counts describe installations with sharing
+enabled. A report-button click measures interest, and submission happens separately
+in the browser. Similarly, a Ko-fi click does not confirm a donation.
+
+Settings are sampled on launch, periodically, and at normal exit. Fullscreen
+means the startup preference. Error counters include ERROR and CRITICAL records
+from the Maestro logger during the sharing interval. The client sends only fixed
+categories, never formatted messages or tracebacks. Completed session buckets
+are 0, 1, 2–4, and 5+ errors. Abrupt exits can miss the final sample. Pending
+reports are retried on subsequent launches.

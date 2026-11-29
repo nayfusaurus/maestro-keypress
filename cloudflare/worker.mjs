@@ -3,6 +3,13 @@ const layouts = new Set(["HEARTOPIA/KEYS_22", "HEARTOPIA/KEYS_15_DOUBLE", "HEART
   "HEARTOPIA/DRUMS", "HEARTOPIA/XYLOPHONE", "WHERE_WINDS_MEET/KEYS_36",
   "WHERE_WINDS_MEET/KEYS_21", "ONCE_HUMAN/DEFAULT"]);
 const counters = new Set(["attempt", "started", "completed", "stopped", "input_failure", "unreadable", "zero"]);
+const sources = new Set(["play_button", "double_click", "hotkey", "preview_on", "preview_off"]);
+const activityKeys = new Set(["sessions", "kofi", "bug_report", "suggestion", "closed_session_errors",
+  "sessions_zero", "sessions_one", "sessions_two_to_four", "sessions_five_plus",
+  "error_midi_read", "error_song_load", "error_key_down", "error_key_release", "error_export",
+  "error_midi_save", "error_processing", "error_other"]);
+const shortcuts = new Set(["unknown", "escape", "home", "end", "insert", "delete", "page_up", "page_down",
+  ...Array.from({length: 12}, (_, i) => `f${i + 1}`)]);
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const exact = (value, keys) => object(value) && Object.keys(value).length === keys.length
   && keys.every(key => Object.hasOwn(value, key));
@@ -12,18 +19,29 @@ const matches = (value, pattern) => typeof value === "string" && pattern.test(va
 export function valid(report, today = Date.now()) {
   if (!exact(report, ["schema", "installation", "day", "version", "revision", "device", "groups"])) return false;
   const {schema, installation, day, version, revision, device, groups} = report;
-  if (schema !== 1 || !matches(installation, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  if (![1, 2].includes(schema) || !matches(installation, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
       || !matches(version, /^\d{1,3}\.\d{1,3}\.\d{1,3}$/) || !integer(revision, 2147483647) || !revision
       || !matches(day, /^\d{4}-\d{2}-\d{2}$/)) return false;
   const stamp = Date.parse(day);
   if (!Number.isFinite(stamp) || new Date(stamp).toISOString().slice(0,10) !== day ||
       stamp < today - 9 * 86400000 || stamp > today + 86400000) return false;
-  if (!exact(device, ["windows", "language", "width", "height"]) ||
+  const fields = ["windows", "language", "width", "height"];
+  if (schema === 2) {
+    fields.push("preferences", "activity");
+    const prefs = device?.preferences;
+    if (!exact(prefs, ["theme", "note_preview", "fullscreen", "auto_minimize", "play_key", "stop_key", "emergency_stop_key"]) ||
+        !["light", "dark"].includes(prefs.theme) || typeof prefs.fullscreen !== "boolean" ||
+        typeof prefs.note_preview !== "boolean" || typeof prefs.auto_minimize !== "boolean" ||
+        ![prefs.play_key, prefs.stop_key, prefs.emergency_stop_key].every(key => shortcuts.has(key)) ||
+        !object(device.activity) || !Object.entries(device.activity).every(([key, n]) =>
+          activityKeys.has(key) && integer(n, 100000))) return false;
+  }
+  if (!exact(device, fields) ||
       !matches(device.windows, /^(unknown|(older|10|11)\/\d{1,6})$/) ||
       !matches(device.language, /^(unknown|[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2})$/) ||
       !integer(device.width, 50) || !integer(device.height, 50) || !object(groups)) return false;
   return Object.entries(groups).every(([layout, counts]) => layouts.has(layout) && object(counts)
-    && Object.entries(counts).every(([name, value]) => counters.has(name) && integer(value, 100000)));
+    && Object.entries(counts).every(([name, value]) => (counters.has(name) || (schema === 2 && sources.has(name))) && integer(value, 100000)));
 }
 
 export default {

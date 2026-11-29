@@ -4,6 +4,7 @@
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeyEvent, QResizeEvent
 from PySide6.QtWidgets import (
+    QComboBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -11,11 +12,13 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
+from maestro.config import WINDOW_SIZES
 from maestro.gui.constants import BINDABLE_KEYS_QT, DISCLAIMER_TEXT
 from maestro.gui.privacy import DISCLOSURE, show_example, show_privacy_text
 from maestro.gui.theme import SPACING
@@ -53,6 +56,7 @@ class SettingsPage(QWidget):
     fullscreen_changed = Signal(bool)
     auto_minimize_changed = Signal(bool)
     check_updates_changed = Signal(bool)
+    resolution_changed = Signal(str)
     sharing_changed = Signal(bool)
     countdown_delay_changed = Signal(int)
     check_now_requested = Signal()
@@ -209,6 +213,16 @@ class SettingsPage(QWidget):
         self._minimize_toggle.toggled.connect(self.auto_minimize_changed.emit)
         lay.addLayout(self._toggle_row("Auto-minimize on play", self._minimize_toggle))
 
+        resolution = QComboBox()
+        resolution.addItems(WINDOW_SIZES)
+        resolution.setCurrentText(self._config.get("window_resolution", "Automatic"))
+        resolution.currentTextChanged.connect(self.resolution_changed.emit)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Window resolution"))
+        row.addStretch()
+        row.addWidget(resolution)
+        lay.addLayout(row)
+
         # Countdown delay spinner
         self._countdown_spin = QSpinBox()
         self._countdown_spin.setRange(0, 10)
@@ -249,7 +263,7 @@ class SettingsPage(QWidget):
         # Emergency stop key row
         self._hotkey_emergency_label = QLabel(self._display_key(self._emergency_key))
         emergency_row, self._emergency_bind_btn = self._hotkey_row(
-            "Emergency", self._hotkey_emergency_label, "emergency_stop_key"
+            "Emergency stop", self._hotkey_emergency_label, "emergency_stop_key"
         )
         lay.addLayout(emergency_row)
 
@@ -342,8 +356,8 @@ class SettingsPage(QWidget):
         row.setSpacing(SPACING["sm"])
 
         action_label = QLabel(action_text)
-        action_label.setFixedWidth(action_label.fontMetrics().horizontalAdvance("Emergency") + 8)
-        row.addWidget(action_label)
+        action_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
+        row.addWidget(action_label, 1)
 
         badge_label.setProperty("class", "key-badge")
         badge_label.setMinimumWidth(80)
@@ -355,7 +369,6 @@ class SettingsPage(QWidget):
         bind_btn.clicked.connect(lambda: self._start_listening(config_key))
         row.addWidget(bind_btn)
 
-        row.addStretch()
         return row, bind_btn
 
     # ------------------------------------------------------------------

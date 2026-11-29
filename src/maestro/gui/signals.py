@@ -12,7 +12,7 @@ class MaestroSignals(QObject):
     """
 
     # --- GUI -> Maestro (user actions) ---
-    play_requested = Signal(object)  # Path
+    play_requested = Signal(object, str)  # Path
     stop_requested = Signal()
     exit_requested = Signal()
     game_mode_changed = Signal(str)  # GameMode.value string

@@ -3,18 +3,20 @@
 
 import json
 import locale
+import logging
 import os
 import sqlite3
 import sys
 import threading
 import uuid
+from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
 
-from maestro.gui.constants import APP_VERSION
+from maestro.gui.constants import APP_VERSION, BINDABLE_KEYS
 
 
 def endpoint() -> str:
@@ -41,6 +43,66 @@ def environment(width: int, height: int) -> dict:
         "width": min(width // 200, 50),
         "height": min(height // 200, 50),
     }
+
+
+def preferences(config: dict) -> dict:
+    values = {
+        "note_preview": config.get("show_preview") is True,
+        "theme": "light" if config.get("theme") == "light" else "dark",
+        "fullscreen": config.get("start_fullscreen") is True,
+        "auto_minimize": config.get("auto_minimize_on_play", True) is True,
+    }
+    for action, fallback in (
+        ("play_key", "f2"),
+        ("stop_key", "f3"),
+        ("emergency_stop_key", "escape"),
+    ):
+        key = config.get(action, fallback)
+        values[action] = key if key in BINDABLE_KEYS.values() else "unknown"
+    return values
+
+
+class ErrorCounts(logging.Handler):
+    """Keep fixed diagnostic categories in memory, without formatting log messages."""
+
+    def __init__(self):
+        super().__init__(logging.ERROR)
+        self.pending: Counter[str] = Counter()
+        self.total = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        category = {
+            ("parser", "read_midi"): "midi_read",
+            ("main", "_on_play"): "song_load",
+            ("player", "_key_down"): "key_down",
+            ("player", "_release_unused"): "key_release",
+            ("player", "_export_played_notes"): "export",
+            ("midi_trim", "_atomic_save"): "midi_save",
+            ("workers", "run"): "processing",
+        }.get((record.module, record.funcName), "other")
+        self.pending["error_" + category] += 1
+        self.total += 1
+
+    def drain(self, closing_session: bool) -> dict[str, int]:
+        self.acquire()
+        try:
+            counts = dict(self.pending)
+            self.pending.clear()
+            if closing_session:
+                bucket = (
+                    "zero"
+                    if not self.total
+                    else "one"
+                    if self.total == 1
+                    else "two_to_four"
+                    if self.total <= 4
+                    else "five_plus"
+                )
+                counts["sessions_" + bucket] = 1
+                counts["closed_session_errors"] = self.total
+            return counts
+        finally:
+            self.release()
 
 
 class UsageMetrics:
@@ -76,6 +138,7 @@ class UsageMetrics:
         counters: tuple[str, ...] = (),
         *,
         generation: int | None = None,
+        activity: dict[str, int] | None = None,
     ) -> None:
         with self.lock:
             if not self.enabled or (generation is not None and generation != self.generation):
@@ -89,9 +152,13 @@ class UsageMetrics:
                     ).fetchone()
                     payload = json.loads(row[0]) if row else {"groups": {}}
                     changed = payload.get("device") != self.context
-                    if not counters and not changed:
+                    if not counters and not activity and not changed:
                         return
                     payload["device"] = self.context
+                    if activity:
+                        totals = payload.setdefault("activity", {})
+                        for name, amount in activity.items():
+                            totals[name] = min(100000, totals.get(name, 0) + amount)
                     if counters:
                         group = payload["groups"].setdefault(f"{game}/{layout}", {})
                         for name in counters:
@@ -124,7 +191,7 @@ class UsageMetrics:
                 with self.lock:
                     if not self.enabled or self.generation != generation:
                         return
-                body = {
+                body: dict = {
                     "schema": 1,
                     "installation": iid,
                     "day": day,
@@ -132,6 +199,9 @@ class UsageMetrics:
                     "revision": revision,
                     **json.loads(raw),
                 }
+                if "preferences" in body["device"]:
+                    body["schema"] = 2
+                    body["device"]["activity"] = body.pop("activity", {})
                 response = requests.post(
                     self.url,
                     json=body,

@@ -38,6 +38,7 @@ class InfoPage(QWidget):
         Optional parent widget.
     """
 
+    link_clicked = Signal(str)
     disclaimer_accepted = Signal()
     disclaimer_rejected = Signal()
 
@@ -75,6 +76,7 @@ class InfoPage(QWidget):
         source = QPushButton("Source code · MPL 2.0")
         source.clicked.connect(lambda: self._open_link(f"https://github.com/{GITHUB_REPO}"))
         support = QPushButton("Support on Ko-fi")
+        support.clicked.connect(lambda: self.link_clicked.emit("kofi"))
         support.clicked.connect(lambda: self._open_link(KOFI_URL))
         links.addWidget(source)
         links.addWidget(support)
@@ -97,15 +99,18 @@ class InfoPage(QWidget):
         feedback_layout.addWidget(note)
         actions = QHBoxLayout()
         bug = QPushButton("Report a bug")
+        bug.clicked.connect(lambda: self.link_clicked.emit("bug_report"))
         bug.clicked.connect(
             lambda: self._open_feedback(
                 "Bug",
                 "### What happened?\n\n"
                 "### Steps to reproduce\n\n### Expected result\n\n"
+                "### Optional error excerpt\nCopy relevant lines from Error Log. Remove names, paths and credentials before submitting publicly.\n\n"
                 f"### Maestro version\n{APP_VERSION}",
             )
         )
         suggestion = QPushButton("Suggest a feature")
+        suggestion.clicked.connect(lambda: self.link_clicked.emit("suggestion"))
         suggestion.clicked.connect(
             lambda: self._open_feedback(
                 "Suggestion", "### What would you like to do?\n\n### How would this help?\n"

@@ -16,3 +16,16 @@ class TestSettingsPage:
         qtbot.addWidget(page)
         page.set_update_status("Up to date")
         assert page._update_status.text() == "Up to date"
+
+
+    def test_emergency_stop_label_fits_after_font_change(self, qtbot):
+        from PySide6.QtWidgets import QLabel
+        page = SettingsPage(config={})
+        qtbot.addWidget(page)
+        page.resize(1000, 680)
+        page.show()
+        label = next(w for w in page.findChildren(QLabel) if w.text() == "Emergency stop")
+        font = label.font()
+        font.setPointSize(16)
+        label.setFont(font)
+        qtbot.waitUntil(lambda: label.width() >= label.sizeHint().width())

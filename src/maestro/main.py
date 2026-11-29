@@ -22,7 +22,7 @@ from maestro.config import get_config_dir, load_config, save_config
 from maestro.game_mode import GameMode
 from maestro.key_layout import KeyLayout, WwmLayout
 from maestro.logger import setup_logger
-from maestro.metrics import UsageMetrics, endpoint, environment
+from maestro.metrics import ErrorCounts, UsageMetrics, endpoint, environment, preferences
 from maestro.parser import parse_midi
 from maestro.player import PlaybackState, Player
 
@@ -59,6 +59,7 @@ class Maestro:
         """Initialize Maestro."""
         self.logger = setup_logger()
         self._config = load_config()
+        self._error_counts: ErrorCounts | None = None
         self.metrics = UsageMetrics(get_config_dir(), endpoint())
         # Opt-out deletes the identity store even if config.json cannot be replaced.
         # Only an explicit sharing choice may create a new installation identity.
@@ -148,6 +149,8 @@ class Maestro:
         s.note_compatibility_requested.connect(self._on_note_compatibility_requested)
         s.player_cache_invalidate_requested.connect(self.player._invalidate_cache)
         self.window._settings.sharing_changed.connect(self._set_sharing)
+        self.window._settings.resolution_changed.connect(lambda _: self._save_config())
+        self.window._info.link_clicked.connect(self._record_click)
         s.validation_issue.connect(self._record_validation)
 
         # Disclaimer acceptance from info page
@@ -358,22 +361,42 @@ class Maestro:
         import sqlite3
 
         try:
+            if not enabled and self._error_counts is not None:
+                self.logger.removeHandler(self._error_counts)
+                self._error_counts = None
             self.metrics.configure(enabled)
         except (OSError, sqlite3.Error) as error:
             self.metrics.enabled = False
             self.logger.warning("Usage storage unavailable: %s", error)
 
+    def _record_click(self, event: str) -> None:
+        self.metrics.record(activity={event: 1})
+
+    def _finish_metrics(self) -> None:
+        self._collect_metrics(closing_session=True)
+
     def _sample_metrics(self) -> None:
+        self._collect_metrics(closing_session=False)
+
+    def _collect_metrics(self, closing_session: bool) -> None:
         if self.window and self.metrics.enabled:
             self.metrics.context = environment(self.window.width(), self.window.height())
-            self.metrics.record()
+            self.metrics.context["preferences"] = preferences(self._config)
+            first_sample = self._error_counts is None
+            if self._error_counts is None:
+                self._error_counts = ErrorCounts()
+                self.logger.addHandler(self._error_counts)
+            activity = self._error_counts.drain(closing_session)
+            if first_sample:
+                activity["sessions"] = 1
+            self.metrics.record(activity=activity)
             self.metrics.flush()
 
     def _record_validation(self, issue: str) -> None:
         if self.metrics.enabled:
             self.metrics.record(*self._metrics_group(), (issue,))
 
-    def _on_play(self, song_path) -> None:
+    def _on_play(self, song_path, source: str = "play_button") -> None:
         """Handle play request from GUI."""
         from PySide6.QtCore import QTimer
 
@@ -390,7 +413,8 @@ class Maestro:
         if self.metrics.enabled:
             game, layout = self._metrics_group()
             generation = self.metrics.generation
-            self.metrics.record(game, layout, ("attempt",))
+            preview = "preview_on" if self._config.get("show_preview") else "preview_off"
+            self.metrics.record(game, layout, ("attempt", source, preview))
             self.player.on_session_end = lambda outcomes: self.metrics.record(
                 game, layout, outcomes, generation=generation
             )
@@ -458,7 +482,7 @@ class Maestro:
         # _on_play internally guards against countdown / active playback,
         # so the auto-minimize below only runs if a fresh countdown started.
         countdown_before = self._countdown
-        self._on_play(song)
+        self._on_play(song, "hotkey")
         if self._countdown != countdown_before and self.window._should_auto_minimize():
             self.window.showMinimized()
             self.window._auto_minimized = True
@@ -575,6 +599,7 @@ class Maestro:
         app.processEvents()
         self.window.show()
         self._sample_metrics()
+        app.aboutToQuit.connect(self._finish_metrics)
         self._metrics_timer = QTimer()
         self._metrics_timer.timeout.connect(self._sample_metrics)
         self._metrics_timer.start(15 * 60 * 1000)
